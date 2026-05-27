@@ -1,0 +1,145 @@
+/* tenter de minimizer le numbre de clinic sans perdre le controle de la population */
+/**
+* Name: covidq
+* Based on Predator prey, https://www.youtube.com/watch?v=YGHw1LSzd-E&t=17s et le model calibration. 
+* Author: Robin
+* Tags: 
+*/
+ 
+	// régle et variable pour lea simulation
+global {
+	///variable important pour l'expériance
+	int Humain_non_malade_init <- 200;
+	// pourcentage de de chance d'etre malade meme si vacinner
+	int percent_vaciner_infect <- 20;
+	//numbre de clinic
+	int numbre_de_clinic <- 3;
+	//temps que le monde est malade en step
+	int temps_malade_contagieux <- 20;
+	//permet de choisis le pourcentage de chance que qu'ellequ'un commence malade
+	int percent_malade_start <- 20;
+	//permet de minimizer le nombre de malade avec la fonctionne hill climming
+	int Nombre_de_contagion <- 0;
+	//nombre de mort
+	int num_dead ;
+	//probabiliter de mort
+	float dying_proba<-0.05;
+		//créé la population des agents
+		init {
+		create humain number: Humain_non_malade_init;
+		create clinic number:numbre_de_clinic;
+	}
+	 // arrete la simulation si tout les humains sont malade
+	reflex stop_simulation when: (length (humain where (each.malade= true)) = Humain_non_malade_init) {
+        do pause ;
+    } 
+}
+// parametre des agent clinic 
+species clinic{
+	float size <- 1.0;
+	rgb color;
+	ville my_cell <- one_of (ville);
+		init {
+		location <- my_cell.location;
+	}
+	aspect base {
+		draw circle(size) color: #blue;
+	}
+}
+// parametre des agent humain
+species humain{
+	float size <- 1.0;
+	rgb color;
+	bool malade <- flip (percent_malade_start/Humain_non_malade_init);
+	bool vaciner <- false;
+	int temps_malade <-0 update: temps_malade- 1;
+	ville my_cell <- one_of (ville);
+		init {
+		location <- my_cell.location;
+	}
+	//si malade rouge sinon vert
+	aspect base {
+		draw circle(size) color: (malade) ?#red : #green;
+	}
+	//permet de de placr les agent sur la map
+	reflex basic_move {
+		my_cell <- one_of(my_cell.neighbors2);
+		location <- my_cell.location;}
+	// action ou les agent ce contamine
+	reflex infected when : ! empty(humain inside (my_cell))  {
+		//infecter avec non vaciner
+		list<humain> reachable_humain <- humain inside (my_cell);
+		if(! empty(reachable_humain)) {	
+			ask reachable_humain {
+				if (myself.malade and ! self.vaciner ){
+					self.malade <- true;
+					self.temps_malade <- temps_malade_contagieux ;
+					Nombre_de_contagion <- Nombre_de_contagion +1;
+				}
+		//infecter avec vacinner
+				else if (myself.malade and  self.vaciner ){
+					self.malade <- flip(percent_vaciner_infect/100);
+					if (self.malade){
+					self.temps_malade <- temps_malade_contagieux ;
+					Nombre_de_contagion <- Nombre_de_contagion +1;
+					}
+				}
+			//non-infecter ensemble
+				else{}
+			}
+		}
+	}
+	// permet au agent de mourrire 
+	reflex die when : malade{
+		if flip(dying_proba) {
+			num_dead <- num_dead + 1;
+			do die;
+		}
+	}
+	//permet au humain de se guérire apres un nombre de cycle
+	reflex guerrie when : temps_malade <= 0 {
+		malade <- false;
+	}
+	//verifici on passe a une clinc de vaccin
+	reflex vacinner when : ! empty(clinic inside (my_cell)) {
+		vaciner <- true;}
+	}
+ 
+// créé la map et environement pour les agents
+grid ville width: 50 height: 50 neighbors: 4 {
+
+	list<ville> neighbors2  <- (self neighbors_at 2); 
+}
+// expériance de base 
+experiment epidemie type: gui {
+	// parameter qui peuvent etre modifier voir dans global et les agents
+	parameter "numbre de personne: " var: Humain_non_malade_init min: 0 max: 1000 category: "humain";
+	parameter "numbre de personne infecter: " var: percent_malade_start min: 0 max: Humain_non_malade_init category: "humain";
+	parameter "temps de réabilitation: " var:temps_malade_contagieux min: 0 max: 30 category: "humain";
+	parameter "pourcetage d'infection si vacciner: " var: percent_vaciner_infect min: 0 max: 100 category: "humain";
+	parameter "numbre de clinc: " var: numbre_de_clinic min: 0 max: 1000 category: "mesure préventif";
+	//visuelle
+	output {
+		display map{
+			grid ville border: #black;
+			species clinic aspect: base;
+			species humain aspect: base;
+		}
+		//graffique
+		monitor "nombe de vaciner" value: Humain_non_malade_init ;
+		display poucentage_dinfecter{
+			chart"pourcentage de personne malade"{	
+				data " personne malade" value: length (humain where (each.malade= true));
+				data "personne malade" value: length (humain where (each.vaciner= true));
+				data "numbre de mort"  value: num_dead;
+			} 
+		}
+	}
+}
+ 
+	// heuristique 
+	experiment how_many_clinic_minimume type: batch keep_seed: true repeat: 2 until: ( time >200 ) {
+	parameter "numbre de clinc: " var: numbre_de_clinic min: 0 max: 30 category: "mesure préventif";
+	// ce qui permet de déterminer le but de l expériance
+	method hill_climbing init_solution:map(["numbre_de_clinic"::1,Nombre_de_contagion])  minimize:  Nombre_de_contagion  aggregation: "max";
+}
